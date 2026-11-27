@@ -29,6 +29,7 @@ const adminNavigation = [
   ['Activity History', '/admin/activity'],
   ['Demo Controls', '/admin/demo'],
   ['Settings', '/admin/settings'],
+  ['Staff Accounts', '/admin/staff'],
 ]
 
 const dateLabel = (value) => value ? new Date(value).toLocaleString() : '—'
@@ -324,6 +325,7 @@ export function AdminDataPage() {
   const [incidentForm, setIncidentForm] = useState({ reservationId: state.reservations[0]?.id || '', category: 'Other', description: '' })
   const [note, setNote] = useState('')
   const [expenseForm, setExpenseForm] = useState({ name: '', category: 'Booth supplies', amount: '', date: new Date().toISOString().slice(0, 10), description: '' })
+  const [staffAccountForm, setStaffAccountForm] = useState({ name: '', email: '' })
   const [commission, setCommission] = useState(String(state.settings?.commissionPercent ?? DEFAULT_COMMISSION_PERCENT))
   const rows = useMemo(() => rowsForTransactions(state), [state])
   const visibleRows = rows.filter((row) =>
@@ -430,6 +432,37 @@ export function AdminDataPage() {
       activity: [makeActivity('Commission setting updated', 'settings', `New rentals use a ${value}% platform commission.`), ...previous.activity],
     }))
     setNote(`Commission set to ${value}% for new reservations.`)
+  }
+
+  const createStaffAccount = (event) => {
+    event.preventDefault()
+    const name = staffAccountForm.name.trim()
+    const email = staffAccountForm.email.trim().toLowerCase()
+    if (!name || !email) {
+      setNote('Enter a staff member name and email address.')
+      return
+    }
+    if (state.users.some((user) => user.email?.toLowerCase() === email)) {
+      setNote('An account already uses that email address.')
+      return
+    }
+    const id = makeReference('STAFF')
+    if (state.users.some((user) => user.id === id)) {
+      setNote('Unable to generate a unique staff account ID. Please try again.')
+      return
+    }
+    const staffAccount = { id, name, email, verified: true, role: 'staff' }
+    const saved = adminAction((previous) => ({
+      ...previous,
+      users: [staffAccount, ...previous.users],
+      activity: [makeActivity('Staff account created', id, `${name} was added as a staff demo account.`), ...previous.activity],
+    }))
+    if (!saved) {
+      setNote('Your admin session is no longer active. Sign in again to create staff accounts.')
+      return
+    }
+    setStaffAccountForm({ name: '', email: '' })
+    setNote(`Staff account created: ${name} · ${id}. Switch to this account from the dashboard selector.`)
   }
 
   const changeReservationStatus = (reservation, status) => adminAction((previous) => {
@@ -686,6 +719,7 @@ export function AdminDataPage() {
     reports: 'Profit & revenue reports',
     activity: 'Activity history',
     settings: 'Settings',
+    staff: 'Staff accounts',
     demo: 'Demo control center',
   }
 
@@ -778,6 +812,27 @@ export function AdminDataPage() {
       {path === 'settings' && <form className="admin-panel admin-form" onSubmit={saveCommission}><h2>Platform commission</h2><p>Applies to new reservations only. Existing bookings keep their original commission rate.</p><label>Commission percentage<input type="number" min="0" max="100" step="0.5" value={commission} onChange={(event) => setCommission(event.target.value)}/></label><p>Deposits are not included in the commission calculation.</p><button className="button dark">Save commission</button></form>}
 
       {path === 'settings' && <form className="admin-panel admin-form" onSubmit={addExpense}><h2>Record operating expense</h2><div className="admin-form-grid"><label>Expense name<input required value={expenseForm.name} onChange={(event) => setExpenseForm({ ...expenseForm, name: event.target.value })}/></label><label>Category<select value={expenseForm.category} onChange={(event) => setExpenseForm({ ...expenseForm, category: event.target.value })}>{['Booth supplies', 'Printing', 'Maintenance', 'QR stickers', 'Equipment maintenance', 'Other'].map((category) => <option key={category}>{category}</option>)}</select></label><label>Amount (₱)<input type="number" min="0.01" step="0.01" required value={expenseForm.amount} onChange={(event) => setExpenseForm({ ...expenseForm, amount: event.target.value })}/></label><label>Date<input type="date" required value={expenseForm.date} onChange={(event) => setExpenseForm({ ...expenseForm, date: event.target.value })}/></label></div><label>Description<textarea value={expenseForm.description} onChange={(event) => setExpenseForm({ ...expenseForm, description: event.target.value })}/></label><button className="button dark">Save expense</button></form>}
+
+      {path === 'staff' && <>
+        <form className="admin-panel admin-form" onSubmit={createStaffAccount}>
+          <h2>Create a staff demo account</h2>
+          <p>Only an administrator can add staff accounts. New accounts are saved in this browser and become selectable in the dashboard.</p>
+          <div className="admin-form-grid">
+            <label>Staff member name<input required maxLength="100" value={staffAccountForm.name} onChange={(event) => setStaffAccountForm({ ...staffAccountForm, name: event.target.value })}/></label>
+            <label>Staff email<input required type="email" maxLength="254" value={staffAccountForm.email} onChange={(event) => setStaffAccountForm({ ...staffAccountForm, email: event.target.value })}/></label>
+          </div>
+          <button className="button dark">Create staff account</button>
+          <p className="admin-demo-label">DEMO ACCOUNT · No password or real authentication is created.</p>
+        </form>
+        <div className="admin-panel admin-table-wrap">
+          <h2>Staff accounts</h2>
+          <table><thead><tr><th>Name</th><th>Email</th><th>Account ID</th><th>Account type</th></tr></thead>
+            <tbody>{state.users.filter((user) => user.role === 'staff' && user.id !== 'booth-team').map((user) => <tr key={user.id}>
+              <td>{user.name}</td><td>{user.email}</td><td>{user.id}</td><td>Staff demo account</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </>}
 
       {path === 'demo' && <div className="admin-panel admin-demo-actions"><h2>Generate shared demonstration records</h2><p>All generated bookings and transactions are visible to the admin, renter, and booth views in this browser.</p>{['GCash', 'Maya', 'Cash'].map((method) => <button key={method} className="button dark" onClick={() => generateReservation(method)}>Generate {method} reservation</button>)}<button onClick={simulatePickup}>Simulate equipment pickup</button><button onClick={simulateReturn}>Simulate equipment return</button><button onClick={simulateUnavailableHandover}>Simulate unsuccessful lender handover</button><button onClick={allocateBackup}>Propose available backup</button><button onClick={generateIncidentReport}>Generate sample incident</button><button onClick={() => adminAction((previous) => ({ ...previous, expenses: [{ id: makeReference('EXP'), name: 'Presentation booth supplies', category: 'Booth supplies', amount: 250, date: new Date().toISOString().slice(0, 10), description: 'Sample expense', createdAt: new Date().toISOString() }, ...(previous.expenses || [])], activity: [makeActivity('Sample expense generated', 'demo', 'A sample ₱250 booth expense was added.'), ...previous.activity] }))}>Add sample expense</button><button className="button danger" onClick={confirmReset}>Reset all demo data</button></div>}
     </section>
