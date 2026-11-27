@@ -2,7 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, ChevronDown, Laptop, ShieldCheck } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { commissionBreakdown, EMAIL_DOMAINS, SECURITY_DEPOSIT, isAvailableForDates } from '../data/demoState'
+import {
+  commissionBreakdown,
+  EMAIL_DOMAINS,
+  isAvailableForDates,
+  OWNERSHIP_TYPES,
+  ownershipTypeLabel,
+  rentalFinancialSummary,
+  SECURITY_DEPOSIT,
+} from '../data/demoState'
 import { useDemo } from '../context/DemoContext'
 import {
   activityEntry,
@@ -225,9 +233,10 @@ export function BookingPage() {
       return
     }
 
+    const ownershipType = item.ownershipType || (item.source === 'organization' ? OWNERSHIP_TYPES.COMPANY : OWNERSHIP_TYPES.PEER)
     const ownerId = item.ownerId
-    const commissionPercent = state.settings?.commissionPercent ?? 10
-    const payoutBreakdown = commissionBreakdown(rentalFee, commissionPercent)
+    const ownerName = item.ownerName || item.owner.name
+    const payoutBreakdown = commissionBreakdown(rentalFee, state.settings?.commissionPercent, ownershipType)
     const reservation = {
       id: makeReference('CTR'),
       equipmentId: item.id,
@@ -235,16 +244,19 @@ export function BookingPage() {
       equipmentCode: item.equipmentCode,
       renterId: currentUser.id,
       ownerId,
+      ownerName,
+      ownershipType,
       startDate,
       returnDate,
       rentalDays: days,
       rentalFee,
       totalCost: rentalFee + deposit,
       deposit,
-      commissionPercent,
       ...payoutBreakdown,
       paymentMethod,
       paymentStatus: paymentMethod === 'Cash' ? 'Unpaid' : 'Awaiting Booth Verification',
+      transactionStatus: 'Pending',
+      payoutStatus: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : 'Pending',
       rentalFeeStatus: 'Awaiting Collection',
       depositStatus: 'Awaiting Collection',
       reservationStatus: 'Reservation Pending',
@@ -261,9 +273,22 @@ export function BookingPage() {
       amount: reservation.totalCost,
       rentalFee,
       deposit,
+      equipmentName: item.name,
+      equipmentCode: item.equipmentCode,
+      ownershipType,
+      ownerId,
+      ownerName,
+      equipmentOwnerId: ownerId,
+      equipmentOwnerName: ownerName,
+      commissionPercent: payoutBreakdown.commissionPercent,
+      commissionAmount: payoutBreakdown.commissionAmount,
+      commissionApplicable: payoutBreakdown.commissionApplicable,
       ...payoutBreakdown,
       method: paymentMethod,
       status: reservation.paymentStatus,
+      paymentStatus: reservation.paymentStatus,
+      transactionStatus: reservation.transactionStatus,
+      payoutStatus: reservation.payoutStatus,
       timestamp: new Date().toISOString(),
       reference: paymentMethod === 'Cash' ? `CASH-${reservation.id}` : paymentReference,
       rentalFeeStatus: reservation.rentalFeeStatus,
@@ -361,7 +386,8 @@ export function BookingPage() {
           <div className="eyebrow">{item.category} · {item.equipmentCode}</div>
           <h2>{item.name}</h2>
           <div className="summary-line"><span>Daily rate</span><b>{formatMoney(item.pricePerDay)}</b></div>
-          <div className="summary-line"><span>Source</span><b>{item.source === 'organization' ? 'CTRL + RENT Backup Equipment' : 'Student-Owned Equipment'}</b></div>
+          <div className="summary-line"><span>Ownership</span><b>{ownershipTypeLabel(item.ownershipType ?? item.source)}</b></div>
+          <div className="summary-line"><span>Equipment owner</span><b>{item.ownerName || item.owner.name}</b></div>
           <QRCodeSVG value={item.qrCode} size={112} title={`Equipment QR ${item.equipmentCode}`}/>
           <small>Fictional equipment QR · no personal information</small>
         </aside>
@@ -376,6 +402,7 @@ export function ListingPage() {
   const user = state.users.find((candidate) => candidate.id === state.currentUserId)
   const [form, setForm] = useState({
     name: '', category: 'Cameras', brand: '', description: '', price: '', condition: 'Excellent',
+    ownershipType: user?.role === 'staff' ? OWNERSHIP_TYPES.STAFF : OWNERSHIP_TYPES.PEER,
     availableFrom: dateOnly(), availableTo: dateOnly(new Date(Date.now() + 365 * 86400000)), unavailableDates: '', pickup: 'CTRL + RENT Campus Booth',
   })
   const [error, setError] = useState('')
@@ -387,6 +414,10 @@ export function ListingPage() {
       setError('Verify a permitted institutional email before listing equipment.')
       return
     }
+    if (form.ownershipType !== OWNERSHIP_TYPES.PEER && user.role !== 'staff') {
+      setError('Only a staff demo account can submit staff-owned or CTRL + RENT-owned listings.')
+      return
+    }
     if (form.availableTo && form.availableTo < form.availableFrom) {
       setError('The availability end date must be on or after the start date.')
       return
@@ -394,6 +425,9 @@ export function ListingPage() {
     const codePrefix = { Cameras: 'CAM', Laptops: 'LAP', Audio: 'AUD', Lighting: 'LGT', Accessories: 'ACC' }[form.category]
     const id = makeReference('GEAR')
     const equipmentCode = makeReference(`CR-${codePrefix}`)
+    const ownershipType = form.ownershipType
+    const ownerId = ownershipType === OWNERSHIP_TYPES.COMPANY ? 'ctrl-rent' : user.id
+    const ownerName = ownershipType === OWNERSHIP_TYPES.COMPANY ? 'CTRL + RENT' : user.name
     const equipmentItem = {
       id,
       name: form.name.trim(),
@@ -405,13 +439,17 @@ export function ListingPage() {
       condition: form.condition,
       availability: true,
       currentStatus: 'Available',
-      owner: { name: user.name },
-      ownerId: user.id,
+      owner: { name: ownerName },
+      ownerId,
+      ownerName,
+      ownershipType,
       equipmentCode,
       image: state.equipment.find((item) => item.category === form.category)?.image || '',
       rating: 5,
       featured: false,
-      source: 'student',
+      source: ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? 'organization'
+        : ownershipType === OWNERSHIP_TYPES.STAFF ? 'staff' : 'student',
       deposit: SECURITY_DEPOSIT,
       availableFrom: form.availableFrom,
       availableTo: form.availableTo,
@@ -423,20 +461,25 @@ export function ListingPage() {
     setState((previous) => ({
       ...previous,
       equipment: [equipmentItem, ...previous.equipment],
-      activity: [activityEntry('Equipment listed', id, `${equipmentItem.name} was added to the student-owned catalog.`), ...previous.activity],
+      activity: [activityEntry('Equipment listed', id, `${equipmentItem.name} was added as ${ownershipTypeLabel(ownershipType)} by ${ownerName}.`), ...previous.activity],
     }))
     navigate('/dashboard')
   }
 
   return (
     <main className="feature-page">
-      <PageIntro label="Lender tools · Keep possession of your gear" title="List equipment on your schedule." description="You keep your equipment until a reservation is confirmed. The booth coordinates the rental handoff."/>
+      <PageIntro label="Lender tools · Keep possession of your gear" title="List equipment on your schedule." description="Verified students can list peer-owned gear. Staff demo accounts can also register personal or CTRL + RENT-owned equipment."/>
       <form className="feature-panel feature-form listing-feature-form" onSubmit={submit}>
         <div className="form-grid">
           <label>Equipment name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })}/></label>
           <label>Category<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{['Cameras', 'Laptops', 'Audio', 'Lighting', 'Accessories'].map((category) => <option key={category}>{category}</option>)}</select></label>
           <label>Brand<input required value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })}/></label>
           <label>Rental price per day<input required type="number" min="1" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })}/></label>
+          <label>Ownership type<select aria-label="Ownership type" value={form.ownershipType} onChange={(event) => setForm({ ...form, ownershipType: event.target.value })}>
+            <option value={OWNERSHIP_TYPES.PEER}>{ownershipTypeLabel(OWNERSHIP_TYPES.PEER)}</option>
+            <option value={OWNERSHIP_TYPES.STAFF} disabled={user?.role !== 'staff'}>{ownershipTypeLabel(OWNERSHIP_TYPES.STAFF)}</option>
+            <option value={OWNERSHIP_TYPES.COMPANY} disabled={user?.role !== 'staff'}>{ownershipTypeLabel(OWNERSHIP_TYPES.COMPANY)}</option>
+          </select></label>
           <label>Available from<input required type="date" min={dateOnly()} value={form.availableFrom} onChange={(event) => setForm({ ...form, availableFrom: event.target.value })}/></label>
           <label>Available through<input type="date" min={form.availableFrom} value={form.availableTo} onChange={(event) => setForm({ ...form, availableTo: event.target.value })}/></label>
           <label>Unavailable dates <small>Comma-separated YYYY-MM-DD values</small><input value={form.unavailableDates} onChange={(event) => setForm({ ...form, unavailableDates: event.target.value })} placeholder="2026-12-10, 2026-12-11"/></label>
@@ -445,8 +488,8 @@ export function ListingPage() {
         <label>Equipment description<textarea required rows="4" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })}/></label>
         <label>Condition<select value={form.condition} onChange={(event) => setForm({ ...form, condition: event.target.value })}><option>Excellent</option><option>Good</option><option>Fair</option></select></label>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <DemoWarning>Listings are stored only in this browser. You keep possession of your gear until an approved reservation is ready for booth handover.</DemoWarning>
-        <button className="button lime" type="submit">Add student-owned listing</button>
+        <DemoWarning>Listings are stored only in this browser. Staff-owned listings are linked to your staff account; company-owned listings use CTRL + RENT as the owner. Deposits are excluded from all rental earnings.</DemoWarning>
+        <button className="button lime" type="submit">Add {ownershipTypeLabel(form.ownershipType).toLowerCase()} listing</button>
       </form>
     </main>
   )
@@ -500,8 +543,12 @@ function ReservationCard({ reservation, user, state, setState }) {
       const rentalDaysCount = rentalDays(reservation.startDate, reservation.returnDate)
       const rentalFee = replacement.pricePerDay * rentalDaysCount
       const priceChanged = rentalFee !== reservation.rentalFee
-      const commissionPercent = reservation.commissionPercent ?? state.settings?.commissionPercent ?? 10
-      const payoutBreakdown = commissionBreakdown(rentalFee, commissionPercent)
+      const ownershipType = replacement.ownershipType || (replacement.source === 'organization' ? OWNERSHIP_TYPES.COMPANY : OWNERSHIP_TYPES.PEER)
+      const ownerName = replacement.ownerName || state.users.find((entry) => entry.id === replacement.ownerId)?.name || 'CTRL + RENT'
+      const commissionPercent = ownershipType === OWNERSHIP_TYPES.PEER
+        ? state.settings?.commissionPercent ?? DEFAULT_COMMISSION_PERCENT
+        : 0
+      const payoutBreakdown = commissionBreakdown(rentalFee, commissionPercent, ownershipType)
       const paymentStatus = priceChanged
         ? reservation.paymentMethod === 'Cash' ? 'Unpaid' : 'Awaiting Booth Verification'
         : reservation.paymentStatus
@@ -513,13 +560,17 @@ function ReservationCard({ reservation, user, state, setState }) {
           equipmentName: replacement.name,
           equipmentCode: replacement.equipmentCode,
           ownerId: replacement.ownerId,
+          ownerName,
+          ownershipType,
           rentalDays: rentalDaysCount,
           rentalFee,
           totalCost: rentalFee + reservation.deposit,
           commissionPercent,
           ...payoutBreakdown,
           paymentStatus,
-          rentalFeeStatus: priceChanged ? 'Awaiting Collection' : entry.rentalFeeStatus,
+          transactionStatus: priceChanged ? 'Pending' : entry.transactionStatus,
+          payoutStatus: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : entry.payoutStatus || 'Pending',
+          rentalFeeStatus: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : priceChanged ? 'Awaiting Collection' : entry.rentalFeeStatus,
           depositStatus: priceChanged ? 'Awaiting Collection' : entry.depositStatus,
           reservationStatus: 'Approved',
           backupEquipmentId: null,
@@ -529,9 +580,22 @@ function ReservationCard({ reservation, user, state, setState }) {
           ...entry,
           amount: rentalFee + reservation.deposit,
           rentalFee,
+          equipmentName: replacement.name,
+          equipmentCode: replacement.equipmentCode,
+          ownershipType,
+          ownerId: replacement.ownerId,
+          ownerName,
+          equipmentOwnerId: replacement.ownerId,
+          equipmentOwnerName: ownerName,
+          commissionPercent: payoutBreakdown.commissionPercent,
+          commissionAmount: payoutBreakdown.commissionAmount,
+          commissionApplicable: payoutBreakdown.commissionApplicable,
           ...payoutBreakdown,
           status: paymentStatus,
-          rentalFeeStatus: priceChanged ? 'Awaiting Collection' : entry.rentalFeeStatus,
+          paymentStatus,
+          transactionStatus: priceChanged ? 'Pending' : entry.transactionStatus,
+          payoutStatus: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : entry.payoutStatus || 'Pending',
+          rentalFeeStatus: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : priceChanged ? 'Awaiting Collection' : entry.rentalFeeStatus,
           depositStatus: priceChanged ? 'Awaiting Collection' : entry.depositStatus,
           verifiedAt: priceChanged ? null : entry.verifiedAt,
         } : entry),
@@ -554,7 +618,14 @@ function ReservationCard({ reservation, user, state, setState }) {
     { label: 'Pickup scan', done: Boolean(reservation.pickupTimestamp) },
     { label: 'Return inspection', done: Boolean(reservation.returnTimestamp) },
     { label: 'Deposit review', done: ['Refund Pending', 'Refunded'].includes(reservation.depositStatus) },
-    { label: 'Owner payout', done: reservation.rentalFeeStatus === 'Released to Equipment Owner' },
+    {
+      label: reservation.ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? 'Company rental recorded'
+        : reservation.ownershipType === OWNERSHIP_TYPES.STAFF ? 'Staff payout' : 'Peer payout',
+      done: reservation.ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? reservation.transactionStatus === 'Completed'
+        : reservation.payoutStatus === 'Paid',
+    },
   ]
 
   return (
@@ -596,20 +667,25 @@ export function StudentDashboard() {
   const userReservationIds = new Set(reservations.map((reservation) => reservation.id))
   const transactions = state.transactions.filter((transaction) => userReservationIds.has(transaction.reservationId))
   const userNotifications = state.notifications.filter((notification) => notification.userId === user.id).slice(0, 5)
+  const staffReservations = reservations.filter((reservation) =>
+    reservation.ownerId === user.id && reservation.ownershipType === OWNERSHIP_TYPES.STAFF
+  )
+  const staffEarnings = rentalFinancialSummary(staffReservations, state.transactions)
 
   return (
     <main className="student-dashboard">
       <aside className="feature-sidebar">
-        <div className="dash-profile"><div className="avatar">{user.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div><b>{user.name}</b><span>{user.verified ? 'VERIFIED STUDENT' : 'Unverified demo account'}</span></div></div>
-        {user.verified && <span className="verified-indicator"><ShieldCheck size={15}/> VERIFIED STUDENT</span>}
-        <label className="demo-account-switcher">Switch demo account<select value={user.id} onChange={(event) => setState((previous) => ({ ...previous, currentUserId: event.target.value }))}>{state.users.filter((candidate) => candidate.role !== 'staff').map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</select></label>
+        <div className="dash-profile"><div className="avatar">{user.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</div><div><b>{user.name}</b><span>{user.role === 'staff' ? 'STAFF DEMO ACCOUNT' : user.verified ? 'VERIFIED STUDENT' : 'Unverified demo account'}</span></div></div>
+        {user.verified && <span className="verified-indicator"><ShieldCheck size={15}/> {user.role === 'staff' ? 'STAFF ACCOUNT' : 'VERIFIED STUDENT'}</span>}
+        <label className="demo-account-switcher">Switch demo account<select value={user.id} onChange={(event) => setState((previous) => ({ ...previous, currentUserId: event.target.value }))}>{state.users.filter((candidate) => candidate.role !== 'company' && candidate.id !== 'booth-team').map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name} · {candidate.role}</option>)}</select></label>
         <nav>{['Overview', 'My Reservations', 'My Equipment', 'Transactions', 'Activity'].map((name) => <button className={tab === name ? 'active' : ''} key={name} onClick={() => setTab(name)}>{name}</button>)}</nav>
         <Link className="button lime" to="/list-equipment">List equipment</Link>
       </aside>
       <section className="feature-dashboard-content">
         {tab === 'Overview' && <>
-          <div className="dashboard-title"><div><div className="eyebrow">Student account · demo</div><h1>Good to see you, {user.name.split(' ')[0]}.</h1></div><Link to="/browse">Browse gear →</Link></div>
+          <div className="dashboard-title"><div><div className="eyebrow">{user.role === 'staff' ? 'Staff account · demo' : 'Student account · demo'}</div><h1>Good to see you, {user.name.split(' ')[0]}.</h1></div><Link to="/browse">Browse gear →</Link></div>
           <div className="dashboard-stats"><article><span>Reservations</span><b>{reservations.length}</b></article><article><span>My equipment</span><b>{ownedItems.length}</b></article><article><span>Pending requests</span><b>{reservations.filter((entry) => entry.reservationStatus === 'Reservation Pending').length}</b></article><article><span>Transactions</span><b>{transactions.length}</b></article></div>
+          {user.role === 'staff' && <div className="dashboard-stats"><article><span>Staff equipment earnings</span><b>{formatMoney(staffEarnings.staffEquipmentEarnings)}</b></article><article><span>Pending staff payouts</span><b>{formatMoney(staffEarnings.staffPayoutsPending)}</b></article><article><span>Paid staff payouts</span><b>{formatMoney(staffEarnings.staffPayoutsPaid)}</b></article></div>}
           <section className="dashboard-block"><header><h2>Notifications</h2><span>SIMULATED</span></header>{userNotifications.length ? userNotifications.map((notification) => <p className="notification-row" key={notification.id}>{notification.message}<small>{new Date(notification.timestamp).toLocaleString()}</small></p>) : <p>No new notifications.</p>}</section>
           <section className="dashboard-block"><header><h2>Recent reservations</h2><button className="text-link" onClick={() => setTab('My Reservations')}>View all</button></header>{reservations.slice(0, 3).map((reservation) => <ReservationCard key={reservation.id} reservation={reservation} user={user} state={state} setState={setState}/>)}</section>
           {!user.verified && <DemoWarning>Register with an approved university domain to unlock the verified-student demo workflow.</DemoWarning>}
@@ -623,11 +699,11 @@ export function StudentDashboard() {
         </>}
         {tab === 'My Equipment' && <>
           <div className="dashboard-title"><div><div className="eyebrow">Lender workspace</div><h1>My equipment</h1></div><Link className="button lime" to="/list-equipment">Add equipment</Link></div>
-          {ownedItems.length ? ownedItems.map((item) => <article className="equipment-owner-card" key={item.id}><div><span className="eyebrow">{item.equipmentCode}</span><h3>{item.name}</h3><StatusPill value={item.currentStatus}/></div><div><b>Availability calendar</b><span>{item.availableFrom} — {item.availableTo}</span><small>{item.unavailableDates.length ? `Unavailable: ${item.unavailableDates.join(', ')}` : 'No blocked dates'}</small></div><div><b>Next confirmed rental</b><span>{reservations.filter((entry) => entry.equipmentId === item.id && ['Approved', 'Reserved', 'Currently Rented'].includes(entry.reservationStatus)).sort((a, b) => a.startDate.localeCompare(b.startDate))[0]?.startDate || 'None'}</span><small>{reservations.filter((entry) => entry.equipmentId === item.id && entry.reservationStatus === 'Reservation Pending').length} pending reservations</small></div><QRCodeSVG value={item.qrCode} size={76} title={`Equipment QR ${item.equipmentCode}`}/></article>) : <div className="empty-state"><h3>No student-owned equipment</h3><p>List your gear and keep it until a reservation is confirmed.</p><Link to="/list-equipment">Create a listing</Link></div>}
+          {ownedItems.length ? ownedItems.map((item) => <article className="equipment-owner-card" key={item.id}><div><span className="eyebrow">{item.equipmentCode} · {ownershipTypeLabel(item.ownershipType)}</span><h3>{item.name}</h3><StatusPill value={item.currentStatus}/></div><div><b>Availability calendar</b><span>{item.availableFrom} — {item.availableTo}</span><small>{item.unavailableDates.length ? `Unavailable: ${item.unavailableDates.join(', ')}` : 'No blocked dates'}</small></div><div><b>Next confirmed rental</b><span>{reservations.filter((entry) => entry.equipmentId === item.id && ['Approved', 'Reserved', 'Currently Rented'].includes(entry.reservationStatus)).sort((a, b) => a.startDate.localeCompare(b.startDate))[0]?.startDate || 'None'}</span><small>{reservations.filter((entry) => entry.equipmentId === item.id && entry.reservationStatus === 'Reservation Pending').length} pending reservations</small></div><QRCodeSVG value={item.qrCode} size={76} title={`Equipment QR ${item.equipmentCode}`}/></article>) : <div className="empty-state"><h3>No equipment listings</h3><p>List your gear and keep it until a reservation is confirmed.</p><Link to="/list-equipment">Create a listing</Link></div>}
         </>}
         {tab === 'Transactions' && <>
           <div className="dashboard-title"><div><div className="eyebrow">Simulated money movement</div><h1>Transactions</h1></div></div>
-          <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Reservation</th><th>Method</th><th>Amount</th><th>Payment status</th><th>Deposit</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.id}<small>{transaction.reference}</small></td><td>{transaction.reservationId}</td><td>{transaction.method}</td><td>{formatMoney(transaction.amount)}</td><td><StatusPill value={transaction.status}/></td><td>{transaction.depositStatus || (['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status) ? 'Held' : 'Awaiting Collection')}</td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Reservation</th><th>Equipment / ownership</th><th>Owner</th><th>Method</th><th>Rental fee</th><th>Commission</th><th>Owner earnings</th><th>Payout</th><th>Payment / transaction status</th><th>Deposit</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.id}<small>{transaction.reference}</small></td><td>{transaction.reservationId}</td><td>{transaction.equipmentName}<small>{ownershipTypeLabel(transaction.ownershipType)}</small></td><td>{transaction.ownerName}</td><td>{transaction.method}</td><td>{formatMoney(transaction.rentalFee)}</td><td>{transaction.commissionPercent}% · {formatMoney(transaction.commissionAmount)}</td><td>{formatMoney(transaction.ownerEarnings)}</td><td>{transaction.payoutStatus}</td><td><StatusPill value={transaction.paymentStatus || transaction.status}/><small>{transaction.transactionStatus}</small></td><td>{transaction.depositStatus || 'Awaiting Collection'}</td></tr>)}</tbody></table></div>
           {!transactions.length && <div className="empty-state"><h3>No transactions recorded</h3><p>Simulated payment records will appear here after you submit a reservation.</p></div>}
           <DemoWarning>GCash, Maya, cash collection, held funds and refunds are simulations only. No real money is transferred or held.</DemoWarning>
         </>}

@@ -1,5 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { commissionBreakdown, createDemoState, STORAGE_KEY } from '../data/demoState'
+import {
+  commissionBreakdown,
+  createDemoState,
+  normalizeOwnershipType,
+  OWNERSHIP_TYPES,
+  STORAGE_KEY,
+} from '../data/demoState'
 import { DEMO_ADMIN_PASSWORD, DEMO_ADMIN_USERNAME } from '../data/adminConfig'
 
 const DemoContext = createContext(null)
@@ -11,47 +17,171 @@ function loadDemoState() {
     if (!saved) return { state: createDemoState(), error: '' }
     const parsed = JSON.parse(saved)
     const initial = createDemoState()
-    const reservations = (parsed.reservations || []).map((reservation) => {
-      const commissionPercent = reservation.commissionPercent ?? initial.settings.commissionPercent
+    const storedEquipment = new Map((parsed.equipment || []).map((item) => [item.id, item]))
+    const equipment = initial.equipment.map((item) => ({ ...item, ...storedEquipment.get(item.id) }))
+    const knownEquipmentIds = new Set(equipment.map((item) => item.id))
+    for (const item of parsed.equipment || []) {
+      if (!knownEquipmentIds.has(item.id)) equipment.push(item)
+    }
+    const normalizedEquipment = equipment.map((item) => {
+      const ownershipType = normalizeOwnershipType(item.ownershipType, item.source)
+      const ownerId = ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? 'ctrl-rent'
+        : item.ownerId
+      const ownerName = ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? 'CTRL + RENT'
+        : item.ownerName || item.owner?.name || ''
+      return {
+        ...item,
+        ownerId,
+        ownerName,
+        owner: { ...item.owner, name: ownerName },
+        ownershipType,
+        source: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? 'organization'
+          : ownershipType === OWNERSHIP_TYPES.STAFF ? 'staff' : 'student',
+      }
+    })
+    const usersById = new Map(initial.users.map((user) => [user.id, user]))
+    for (const user of parsed.users || []) usersById.set(user.id, user)
+    const users = [...usersById.values()]
+    const settings = { ...initial.settings, ...parsed.settings }
+    if (settings.commissionPercent === 10) settings.commissionPercent = initial.settings.commissionPercent
+    const savedReservations = parsed.reservations || []
+    const savedReservationIds = new Set(savedReservations.map((reservation) => reservation.id))
+    const addedSampleReservations = initial.reservations.filter((reservation) =>
+      reservation.id.startsWith('CTR-SAMPLE-') && !savedReservationIds.has(reservation.id)
+    )
+    const reservations = [...addedSampleReservations, ...savedReservations].map((reservation) => {
+      const equipmentItem = normalizedEquipment.find((item) => item.id === reservation.equipmentId)
+      const ownershipType = normalizeOwnershipType(reservation.ownershipType ?? equipmentItem?.ownershipType, equipmentItem?.source)
+      const ownerId = ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? 'ctrl-rent'
+        : reservation.ownerId ?? equipmentItem?.ownerId
+      const ownerName = ownershipType === OWNERSHIP_TYPES.COMPANY
+        ? 'CTRL + RENT'
+        : reservation.ownerName || equipmentItem?.ownerName || users.find((user) => user.id === ownerId)?.name
+      const rateWasLegacyDefault = reservation.commissionPercent === 10 && reservation.reservationStatus !== 'Completed'
+      const commissionPercent = ownershipType === OWNERSHIP_TYPES.PEER
+        ? rateWasLegacyDefault ? settings.commissionPercent : reservation.commissionPercent ?? settings.commissionPercent
+        : 0
       const awaitingCollection = awaitingCollectionStatuses.includes(reservation.paymentStatus)
+      const breakdown = commissionBreakdown(reservation.rentalFee || 0, commissionPercent, ownershipType)
       return {
         ...reservation,
+        ownerId,
+        ownerName,
+        ownershipType,
         depositStatus: awaitingCollection && (!reservation.depositStatus || reservation.depositStatus === 'Held')
           ? 'Awaiting Collection'
           : reservation.depositStatus,
-        rentalFeeStatus: awaitingCollection && (!reservation.rentalFeeStatus || reservation.rentalFeeStatus === 'Held')
-          ? 'Awaiting Collection'
-          : reservation.rentalFeeStatus,
-        commissionPercent,
-        ...commissionBreakdown(reservation.rentalFee || 0, commissionPercent),
+        commissionPercent: breakdown.commissionPercent,
+        commissionAmount: ownershipType === OWNERSHIP_TYPES.PEER
+          ? rateWasLegacyDefault ? breakdown.commissionAmount : reservation.commissionAmount ?? reservation.platformCommission ?? breakdown.commissionAmount
+          : 0,
+        platformCommission: ownershipType === OWNERSHIP_TYPES.PEER
+          ? rateWasLegacyDefault ? breakdown.platformCommission : reservation.platformCommission ?? reservation.commissionAmount ?? breakdown.platformCommission
+          : 0,
+        commissionApplicable: breakdown.commissionApplicable,
+        ownerEarnings: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? 0
+          : rateWasLegacyDefault ? breakdown.ownerEarnings : reservation.ownerEarnings ?? breakdown.ownerEarnings,
+        staffOwnerEarnings: ownershipType === OWNERSHIP_TYPES.STAFF
+          ? reservation.staffOwnerEarnings ?? breakdown.staffOwnerEarnings
+          : 0,
+        companyOwnedRevenue: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? Number(reservation.rentalFee || 0)
+          : 0,
+        transactionStatus: reservation.transactionStatus || (reservation.reservationStatus === 'Completed' ? 'Completed' : 'Pending'),
+        payoutStatus: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? 'Not Applicable'
+          : reservation.payoutStatus || (reservation.rentalFeeStatus === 'Released to Equipment Owner' ? 'Paid' : 'Pending'),
+        rentalFeeStatus: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? 'Not Applicable'
+          : awaitingCollection && (!reservation.rentalFeeStatus || reservation.rentalFeeStatus === 'Held')
+            ? 'Awaiting Collection'
+            : reservation.rentalFeeStatus,
       }
     })
-    const transactions = (parsed.transactions || initial.transactions).map((transaction) => {
+    const savedTransactions = parsed.transactions || []
+    const savedTransactionIds = new Set(savedTransactions.map((transaction) => transaction.id))
+    const addedSampleTransactions = initial.transactions.filter((transaction) =>
+      transaction.id.startsWith('TXN-SAMPLE-') && !savedTransactionIds.has(transaction.id)
+    )
+    const transactions = [...addedSampleTransactions, ...savedTransactions].map((transaction) => {
       const reservation = reservations.find((entry) => entry.id === transaction.reservationId)
       if (!reservation) return transaction
       const awaitingCollection = awaitingCollectionStatuses.includes(transaction.status)
+      const ownershipType = normalizeOwnershipType(transaction.ownershipType ?? reservation.ownershipType)
+      const rateWasLegacyDefault = transaction.commissionPercent === 10 && reservation.reservationStatus !== 'Completed'
+      const commissionPercent = ownershipType === OWNERSHIP_TYPES.PEER
+        ? rateWasLegacyDefault ? reservation.commissionPercent : transaction.commissionPercent ?? reservation.commissionPercent ?? settings.commissionPercent
+        : 0
+      const breakdown = commissionBreakdown(
+        transaction.rentalFee ?? reservation.rentalFee,
+        commissionPercent,
+        ownershipType
+      )
+      const rawPaymentStatus = transaction.paymentStatus ?? transaction.status
+      const paymentStatus = ['Refund Pending', 'Refunded'].includes(rawPaymentStatus)
+        ? 'Held by CTRL + RENT'
+        : rawPaymentStatus
       return {
         ...transaction,
         rentalFee: transaction.rentalFee ?? reservation.rentalFee,
         deposit: transaction.deposit ?? reservation.deposit,
+        equipmentName: transaction.equipmentName ?? reservation.equipmentName,
+        equipmentCode: transaction.equipmentCode ?? reservation.equipmentCode,
+        ownershipType,
+        ownerId: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'ctrl-rent' : transaction.ownerId ?? reservation.ownerId,
+        ownerName: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'CTRL + RENT' : transaction.ownerName ?? reservation.ownerName,
+        equipmentOwnerId: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'ctrl-rent' : transaction.equipmentOwnerId ?? transaction.ownerId ?? reservation.ownerId,
+        equipmentOwnerName: ownershipType === OWNERSHIP_TYPES.COMPANY ? 'CTRL + RENT' : transaction.equipmentOwnerName ?? transaction.ownerName ?? reservation.ownerName,
+        commissionPercent: breakdown.commissionPercent,
+        commissionAmount: ownershipType === OWNERSHIP_TYPES.PEER
+          ? rateWasLegacyDefault ? breakdown.commissionAmount : transaction.commissionAmount ?? transaction.platformCommission ?? reservation.commissionAmount ?? breakdown.commissionAmount
+          : 0,
+        platformCommission: ownershipType === OWNERSHIP_TYPES.PEER
+          ? rateWasLegacyDefault ? breakdown.platformCommission : transaction.platformCommission ?? transaction.commissionAmount ?? reservation.platformCommission ?? breakdown.platformCommission
+          : 0,
+        commissionApplicable: breakdown.commissionApplicable,
+        ownerEarnings: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? 0
+          : rateWasLegacyDefault ? breakdown.ownerEarnings : transaction.ownerEarnings ?? reservation.ownerEarnings ?? breakdown.ownerEarnings,
+        staffOwnerEarnings: ownershipType === OWNERSHIP_TYPES.STAFF
+          ? transaction.staffOwnerEarnings ?? reservation.staffOwnerEarnings ?? breakdown.staffOwnerEarnings
+          : 0,
+        companyOwnedRevenue: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? Number(transaction.rentalFee ?? reservation.rentalFee ?? 0)
+          : 0,
+        transactionStatus: transaction.transactionStatus ?? reservation.transactionStatus,
+        paymentStatus,
+        payoutStatus: ownershipType === OWNERSHIP_TYPES.COMPANY
+          ? 'Not Applicable'
+          : transaction.payoutStatus ?? reservation.payoutStatus,
         rentalFeeStatus: awaitingCollection && (!transaction.rentalFeeStatus || transaction.rentalFeeStatus === 'Held')
           ? 'Awaiting Collection'
-          : transaction.rentalFeeStatus ?? reservation.rentalFeeStatus,
+          : ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : transaction.rentalFeeStatus ?? reservation.rentalFeeStatus,
         depositStatus: awaitingCollection && (!transaction.depositStatus || transaction.depositStatus === 'Held')
           ? 'Awaiting Collection'
           : transaction.depositStatus ?? reservation.depositStatus,
-        platformCommission: transaction.platformCommission ?? reservation.platformCommission,
-        ownerEarnings: transaction.ownerEarnings ?? reservation.ownerEarnings,
       }
     })
+    const activityIds = new Set((parsed.activity || []).map((entry) => entry.id))
+    const addedSampleActivity = initial.activity.filter((entry) =>
+      entry.referenceId?.startsWith('CTR-SAMPLE-') && !activityIds.has(entry.id)
+    )
     return {
       state: {
         ...initial,
         ...parsed,
+        users,
+        equipment: normalizedEquipment,
         reservations,
         transactions,
+        activity: parsed.activity ? [...addedSampleActivity, ...parsed.activity] : initial.activity,
         expenses: parsed.expenses || [],
-        settings: { ...initial.settings, ...parsed.settings },
+        settings,
         adminSession: parsed.adminSession || null,
       },
       error: '',

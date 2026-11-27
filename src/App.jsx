@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { HashRouter, Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Camera, Check, CircleUserRound, Grid2X2, Laptop, Menu, Mic2, Search, SlidersHorizontal, Star, Sun, X } from 'lucide-react'
 import { DemoProvider, useDemo } from './context/DemoContext'
+import { ownershipTypeLabel } from './data/demoState'
 import { AdminDataPage, AdminLayout, AdminLoginPage, AdminOverview, RequireAdmin } from './features/AdminPages'
 import { BoothOperations } from './features/BoothOperations'
 import { BookingPage, ListingPage, RegistrationPage, StudentDashboard } from './features/StudentPages'
@@ -61,7 +62,7 @@ function ProductCard({ item, compact = false }) {
       <Link className="product-image" to={`/product/${item.id}`}>
         <img src={item.image} alt={item.name} onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?auto=format&fit=crop&w=900&q=80' }}/>
         <Status value={item.currentStatus || (item.availability ? 'Available' : 'Temporarily Unavailable')}/>
-        <span className="source-label image-source-label">{item.source === 'organization' ? 'CTRL + RENT backup' : 'Student-owned'}</span>
+        <span className="source-label image-source-label">{ownershipTypeLabel(item.ownershipType ?? item.source)}</span>
       </Link>
       <div className="product-info">
         <div className="product-meta"><span>{item.category}</span><span>{item.equipmentCode}</span></div>
@@ -91,7 +92,7 @@ function Home({ equipment }) {
           <div className="hero-copy">
             <div className="eyebrow"><span/> Campus equipment exchange · Pilot concept</div>
             <h1>Big projects.<br/><em>No big purchases.</em></h1>
-            <p>Rent cameras, laptops and studio gear from students across campus. Keep your budget for the work that matters.</p>
+            <p>Rent cameras, laptops and studio gear from campus peers, staff, and CTRL + RENT. Keep your budget for the work that matters.</p>
             <div className="hero-actions"><Link className="button lime" to="/browse">Explore equipment <ArrowRight size={17}/></Link><Link className="text-link" to="/how-it-works">How it works <ArrowRight size={16}/></Link></div>
           </div>
           <div className="hero-board">
@@ -194,9 +195,9 @@ function ProductDetails({ equipment }) {
       <div className="breadcrumbs"><button onClick={() => navigate(-1)}><ArrowLeft size={16}/> Back</button><span>/</span><Link to="/browse">Equipment</Link><span>/</span><b>{item.equipmentCode}</b></div>
       <div className="detail-layout">
         <div className="detail-image"><img src={item.image} alt={item.name} onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?auto=format&fit=crop&w=900&q=80' }}/><Status value={item.currentStatus || 'Available'}/></div>
-        <div className="detail-info"><div className="product-meta"><span>{item.category}</span><span>{item.equipmentCode}</span></div><span className="source-label">{item.source === 'organization' ? 'CTRL + RENT Backup Equipment' : 'Student-Owned Equipment'}</span><h1>{item.name}</h1><div className="detail-price"><strong>{peso(item.pricePerDay)}</strong><span>/ day</span></div><p className="detail-description">{item.description}</p>
+        <div className="detail-info"><div className="product-meta"><span>{item.category}</span><span>{item.equipmentCode}</span></div><span className="source-label">{ownershipTypeLabel(item.ownershipType ?? item.source)}</span><h1>{item.name}</h1><div className="detail-price"><strong>{peso(item.pricePerDay)}</strong><span>/ day</span></div><p className="detail-description">{item.description}</p>
           <div className="specs"><h3>Specs & condition</h3>{Object.entries(item.specifications).map(([k,v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}</div>
-          <div className="owner-card"><div className="avatar">{item.owner.name.split(' ').map(n => n[0]).join('')}</div><div><span>Equipment owner · sample data</span><b>{item.owner.name}</b><small><Star size={12} fill="currentColor"/> {item.rating} reliability rating</small></div></div>
+          <div className="owner-card"><div className="avatar">{(item.ownerName || item.owner.name).split(' ').map(n => n[0]).join('')}</div><div><span>Equipment owner · {ownershipTypeLabel(item.ownershipType ?? item.source)}</span><b>{item.ownerName || item.owner.name}</b><small><Star size={12} fill="currentColor"/> {item.rating} reliability rating</small></div></div>
           <div className="duration-row"><div><span>Rental duration</span><div className="stepper"><button onClick={() => setDays(Math.max(1, days-1))}>−</button><b>{days} day{days > 1 ? 's' : ''}</b><button onClick={() => setDays(days+1)}>+</button></div></div><div className="estimated"><span>Estimated total</span><strong>{peso(item.pricePerDay * days)}</strong></div></div>
           <Link className="button lime reserve" to={`/booking/${item.id}`}>Reserve equipment <ArrowRight size={17}/></Link>
         </div>

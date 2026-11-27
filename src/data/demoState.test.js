@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { commissionBreakdown, hasDateConflict, heldDepositTotal, isAvailableForDates } from './demoState.js'
+import {
+  commissionBreakdown,
+  createDemoState,
+  hasDateConflict,
+  heldDepositTotal,
+  isAvailableForDates,
+  rentalFinancialSummary,
+} from './demoState.js'
 
 const equipment = {
   id: 'camera-1',
@@ -60,9 +67,76 @@ test('respects equipment availability windows and owner blackout dates', () => {
 
 test('splits commission from owner earnings without including the security deposit', () => {
   assert.deepEqual(commissionBreakdown(450, 10), {
+    commissionPercent: 10,
+    commissionAmount: 45,
     platformCommission: 45,
+    commissionApplicable: true,
     ownerEarnings: 405,
+    staffOwnerEarnings: 0,
+    companyOwnedRevenue: 0,
   })
+})
+
+test('applies separate peer, staff, and company earnings rules', () => {
+  assert.equal(commissionBreakdown(500).platformCommission, 150)
+  assert.deepEqual(commissionBreakdown(500, 30, 'staff'), {
+    commissionPercent: 0,
+    commissionAmount: 0,
+    platformCommission: 0,
+    commissionApplicable: false,
+    ownerEarnings: 500,
+    staffOwnerEarnings: 500,
+    companyOwnedRevenue: 0,
+  })
+  assert.deepEqual(commissionBreakdown(500, 30, 'company'), {
+    commissionPercent: 0,
+    commissionAmount: 0,
+    platformCommission: 0,
+    commissionApplicable: false,
+    ownerEarnings: 0,
+    staffOwnerEarnings: 0,
+    companyOwnedRevenue: 500,
+  })
+})
+
+test('summarizes completed rentals without counting staff earnings as company revenue', () => {
+  const reservations = [
+    { id: 'peer', reservationStatus: 'Completed', ownershipType: 'peer', rentalFee: 500, ownerEarnings: 350, payoutStatus: 'Pending' },
+    { id: 'staff', reservationStatus: 'Completed', ownershipType: 'staff', rentalFee: 500, ownerEarnings: 500, staffOwnerEarnings: 500, payoutStatus: 'Pending' },
+    { id: 'company', reservationStatus: 'Completed', ownershipType: 'company', rentalFee: 500, companyOwnedRevenue: 500, payoutStatus: 'Not Applicable' },
+    { id: 'unpaid', reservationStatus: 'Completed', ownershipType: 'peer', rentalFee: 500 },
+  ]
+  const transactions = [
+    { reservationId: 'peer', status: 'Held by CTRL + RENT', paymentStatus: 'Held by CTRL + RENT', commissionPercent: 30, commissionAmount: 150, ownerEarnings: 350, payoutStatus: 'Pending' },
+    { reservationId: 'staff', status: 'Held by CTRL + RENT', paymentStatus: 'Held by CTRL + RENT', ownershipType: 'staff', ownerEarnings: 500, staffOwnerEarnings: 500, payoutStatus: 'Pending' },
+    { reservationId: 'company', status: 'Held by CTRL + RENT', paymentStatus: 'Held by CTRL + RENT', ownershipType: 'company', companyOwnedRevenue: 500, payoutStatus: 'Not Applicable' },
+    { reservationId: 'unpaid', status: 'Awaiting Booth Verification' },
+  ]
+  const summary = rentalFinancialSummary(reservations, transactions, [{ amount: 50 }])
+
+  assert.equal(summary.totalRentalVolume, 1500)
+  assert.equal(summary.platformCommissionRevenue, 150)
+  assert.equal(summary.staffEquipmentEarnings, 500)
+  assert.equal(summary.companyOwnedEquipmentRevenue, 500)
+  assert.equal(summary.peerOwnerPayouts, 350)
+  assert.equal(summary.staffPayoutsPending, 500)
+  assert.equal(summary.companyRevenue, 650)
+  assert.equal(summary.netCompanyProfit, 600)
+  assert.equal(summary.completedRentals, 3)
+})
+
+test('seeds matching peer, staff, and company financial examples', () => {
+  const state = createDemoState()
+  const summary = rentalFinancialSummary(state.reservations, state.transactions, state.expenses)
+
+  assert.equal(summary.totalRentalVolume, 1500)
+  assert.equal(summary.platformCommissionRevenue, 150)
+  assert.equal(summary.staffEquipmentEarnings, 500)
+  assert.equal(summary.companyOwnedEquipmentRevenue, 500)
+  assert.equal(summary.peerPayoutsPending, 350)
+  assert.equal(summary.staffPayoutsPending, 500)
+  assert.equal(summary.companyRevenue, 650)
+  assert.equal(summary.netCompanyProfit, 650)
 })
 
 test('only counts a deposit as held when its payment was collected', () => {

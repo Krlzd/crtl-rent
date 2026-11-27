@@ -2,7 +2,13 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Check, ClipboardCheck, RotateCcw, ScanLine, ShieldAlert } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { heldDepositTotal, isAvailableForDates } from '../data/demoState'
+import {
+  heldDepositTotal,
+  isAvailableForDates,
+  OWNERSHIP_TYPES,
+  ownershipTypeLabel,
+  rentalFinancialSummary,
+} from '../data/demoState'
 import { useDemo } from '../context/DemoContext'
 import {
   activityEntry,
@@ -78,13 +84,8 @@ export function BoothOperations({ initialTab = 'Overview' }) {
   const currentlyRented = state.reservations.filter((reservation) => reservation.reservationStatus === 'Currently Rented').length
   const pendingInspections = state.reservations.filter((reservation) => reservation.reservationStatus === 'Currently Rented').length
   const backupEquipment = state.equipment.filter((item) => item.source === 'organization')
-  const collectedTransactions = state.transactions.filter((transaction) => ['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status))
-  const rentalVolume = collectedTransactions.reduce((sum, transaction) => sum + Number(transaction.rentalFee || 0), 0)
+  const financials = rentalFinancialSummary(state.reservations, state.transactions, state.expenses || [])
   const depositsHeld = heldDepositTotal(state.reservations, state.transactions)
-  const completedCommissions = state.transactions.filter((transaction) =>
-    state.reservations.some((reservation) => reservation.id === transaction.reservationId && reservation.reservationStatus === 'Completed') &&
-    ['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status)
-  ).reduce((sum, transaction) => sum + Number(transaction.platformCommission || 0), 0)
 
   const verifyPayment = (transactionId) => {
     const transaction = state.transactions.find((entry) => entry.id === transactionId)
@@ -93,7 +94,7 @@ export function BoothOperations({ initialTab = 'Overview' }) {
     setState((previous) => ({
       ...previous,
       transactions: previous.transactions.map((entry) => entry.id === transactionId
-        ? { ...entry, status: 'Held by CTRL + RENT', rentalFeeStatus: 'Held', depositStatus: 'Held', verifiedAt: now }
+        ? { ...entry, status: 'Held by CTRL + RENT', paymentStatus: 'Held by CTRL + RENT', rentalFeeStatus: 'Held', depositStatus: 'Held', verifiedAt: now }
         : entry),
       reservations: previous.reservations.map((entry) => entry.id === transaction.reservationId
         ? { ...entry, paymentStatus: 'Held by CTRL + RENT', rentalFeeStatus: 'Held', depositStatus: 'Held' }
@@ -182,14 +183,15 @@ export function BoothOperations({ initialTab = 'Overview' }) {
   }
 
   const releaseRentalFee = (reservation) => {
-    if (reservation.reservationStatus !== 'Completed' || reservation.rentalFeeStatus === 'Released to Equipment Owner') return
-    const payout = reservation.ownerEarnings ?? reservation.rentalFee
+    const ownershipType = reservation.ownershipType
+    if (reservation.reservationStatus !== 'Completed' || ownershipType === OWNERSHIP_TYPES.COMPANY || reservation.payoutStatus === 'Paid') return
+    const payout = ownershipType === OWNERSHIP_TYPES.STAFF ? reservation.staffOwnerEarnings : reservation.ownerEarnings
     const now = new Date().toISOString()
     setState((previous) => ({
       ...previous,
-      reservations: previous.reservations.map((entry) => entry.id === reservation.id ? { ...entry, rentalFeeStatus: 'Released to Equipment Owner', payoutAt: now } : entry),
-      transactions: previous.transactions.map((entry) => entry.reservationId === reservation.id ? { ...entry, rentalFeeStatus: 'Released to Equipment Owner', payoutAt: now } : entry),
-      activity: [activityEntry('Owner payout released', reservation.id, `${formatMoney(payout)} was marked released to the equipment owner in the demo.`), ...previous.activity],
+      reservations: previous.reservations.map((entry) => entry.id === reservation.id ? { ...entry, payoutStatus: 'Paid', rentalFeeStatus: 'Released to Equipment Owner', payoutAt: now } : entry),
+      transactions: previous.transactions.map((entry) => entry.reservationId === reservation.id ? { ...entry, payoutStatus: 'Paid', rentalFeeStatus: 'Released to Equipment Owner', payoutAt: now } : entry),
+      activity: [activityEntry(ownershipType === OWNERSHIP_TYPES.STAFF ? 'Staff payout released' : 'Peer owner payout released', reservation.id, `${formatMoney(payout)} was recorded as paid to ${reservation.ownerName || userName(state, reservation.ownerId)} in the demo.`), ...previous.activity],
     }))
   }
 
@@ -268,6 +270,8 @@ export function BoothOperations({ initialTab = 'Overview' }) {
       reservations: previous.reservations.map((entry) => entry.id === scannedReservation.id ? {
         ...entry,
         reservationStatus: acceptable ? 'Completed' : 'Requires Review',
+        transactionStatus: acceptable ? 'Completed' : entry.transactionStatus,
+        payoutStatus: acceptable && entry.ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : acceptable ? 'Pending' : entry.payoutStatus,
         depositStatus: acceptable ? 'Refund Pending' : 'Held',
         returnTimestamp: now,
       } : entry),
@@ -279,6 +283,8 @@ export function BoothOperations({ initialTab = 'Overview' }) {
       transactions: previous.transactions.map((entry) => entry.reservationId === scannedReservation.id ? {
         ...entry,
         status: acceptable ? 'Refund Pending' : 'Held by CTRL + RENT',
+        transactionStatus: acceptable ? 'Completed' : entry.transactionStatus,
+        payoutStatus: acceptable && entry.ownershipType === OWNERSHIP_TYPES.COMPANY ? 'Not Applicable' : acceptable ? 'Pending' : entry.payoutStatus,
         depositStatus: acceptable ? 'Refund Pending' : 'Held',
       } : entry),
       inspections: [inspection, ...previous.inspections],
@@ -370,8 +376,10 @@ export function BoothOperations({ initialTab = 'Overview' }) {
             </div>
             <section className="financial-widget">
               <header><div><div className="eyebrow">Fictional values · held funds are not income</div><h3>Booth financial snapshot</h3></div><span>SIMULATED</span></header>
-              <div><span>GROSS RENTAL VOLUME</span><b>{formatMoney(rentalVolume)}</b><StatusPill value="Collected"/></div>
-              <div><span>PLATFORM COMMISSION</span><b>{formatMoney(completedCommissions)}</b><StatusPill value="Earned"/></div>
+              <div><span>TOTAL RENTAL VOLUME · COMPLETED</span><b>{formatMoney(financials.totalRentalVolume)}</b><StatusPill value="Collected"/></div>
+              <div><span>PLATFORM COMMISSION · PEER OWNED</span><b>{formatMoney(financials.platformCommissionRevenue)}</b><StatusPill value="Earned"/></div>
+              <div><span>STAFF EQUIPMENT EARNINGS</span><b>{formatMoney(financials.staffEquipmentEarnings)}</b><StatusPill value="100% to staff owner"/></div>
+              <div><span>COMPANY-OWNED EQUIPMENT REVENUE</span><b>{formatMoney(financials.companyOwnedEquipmentRevenue)}</b><StatusPill value="Company revenue"/></div>
               <div className="financial-total"><span>SECURITY DEPOSITS HELD</span><b>{formatMoney(depositsHeld)}</b></div>
               <div className="financial-status"><Link to="/admin/reports">View financial reports →</Link></div>
             </section>
@@ -389,13 +397,13 @@ export function BoothOperations({ initialTab = 'Overview' }) {
 
           {tab === 'Payments' && <>
             <div className="admin-section-heading"><div><div className="eyebrow">Payment management</div><h2>Transactions and held funds</h2></div></div>
-            <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Reservation</th><th>Method / reference</th><th>Total</th><th>Rental fee</th><th>Deposit</th><th>Actions</th></tr></thead><tbody>{state.transactions.map((transaction) => { const reservation = state.reservations.find((entry) => entry.id === transaction.reservationId); const collected = ['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status); return <tr key={transaction.id}><td>{transaction.id}<small>{new Date(transaction.timestamp).toLocaleString()}</small></td><td>{transaction.reservationId}</td><td>{transaction.method}<small>{transaction.reference}</small></td><td>{formatMoney(transaction.amount)}</td><td>{transaction.rentalFeeStatus || (collected ? 'Held' : 'Awaiting Collection')}</td><td><StatusPill value={transaction.depositStatus || (collected ? 'Held' : 'Awaiting Collection')}/></td><td className="table-actions">{['Unpaid', 'Payment Submitted', 'Awaiting Booth Verification'].includes(transaction.status) && <button onClick={() => verifyPayment(transaction.id)}>Mark received / verify</button>}{reservation?.reservationStatus === 'Completed' && reservation.depositStatus === 'Held' && <button onClick={() => markRefundable(reservation)}>Mark deposit refundable</button>}{['Refund Pending', 'Eligible for Refund'].includes(reservation?.depositStatus) && transaction.depositStatus !== 'Refunded' && <button onClick={() => processRefund(reservation)}>Record simulated refund</button>}{reservation?.reservationStatus === 'Completed' && transaction.rentalFeeStatus !== 'Released to Equipment Owner' && <button onClick={() => releaseRentalFee(reservation)}>Release rental fee</button>}<StatusPill value={transaction.status}/></td></tr>})}</tbody></table></div>
+            <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Reservation</th><th>Equipment / ownership</th><th>Owner</th><th>Method / reference</th><th>Total</th><th>Rental fee</th><th>Deposit</th><th>Payout</th><th>Actions</th></tr></thead><tbody>{state.transactions.map((transaction) => { const reservation = state.reservations.find((entry) => entry.id === transaction.reservationId); const collected = ['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status); const ownershipType = reservation?.ownershipType; return <tr key={transaction.id}><td>{transaction.id}<small>{new Date(transaction.timestamp).toLocaleString()}</small></td><td>{transaction.reservationId}</td><td>{transaction.equipmentName || reservation?.equipmentName}<small>{ownershipTypeLabel(transaction.ownershipType ?? reservation?.ownershipType)}</small></td><td>{transaction.ownerName || reservation?.ownerName}<small>{transaction.ownerId || reservation?.ownerId}</small></td><td>{transaction.method}<small>{transaction.reference}</small></td><td>{formatMoney(transaction.amount)}</td><td>{transaction.rentalFeeStatus || (collected ? 'Held' : 'Awaiting Collection')}</td><td><StatusPill value={transaction.depositStatus || (collected ? 'Held' : 'Awaiting Collection')}/></td><td>{transaction.payoutStatus || reservation?.payoutStatus}</td><td className="table-actions">{['Unpaid', 'Payment Submitted', 'Awaiting Booth Verification'].includes(transaction.status) && <button onClick={() => verifyPayment(transaction.id)}>Mark received / verify</button>}{reservation?.reservationStatus === 'Completed' && reservation.depositStatus === 'Held' && <button onClick={() => markRefundable(reservation)}>Mark deposit refundable</button>}{['Refund Pending', 'Eligible for Refund'].includes(reservation?.depositStatus) && transaction.depositStatus !== 'Refunded' && <button onClick={() => processRefund(reservation)}>Record simulated refund</button>}{reservation?.reservationStatus === 'Completed' && ownershipType !== OWNERSHIP_TYPES.COMPANY && reservation.payoutStatus !== 'Paid' && <button onClick={() => releaseRentalFee(reservation)}>{ownershipType === OWNERSHIP_TYPES.STAFF ? 'Record staff payout' : 'Record peer payout'}</button>}<StatusPill value={transaction.paymentStatus || transaction.status}/></td></tr>})}</tbody></table></div>
             <DemoWarning>GCash, Maya and cash are simulations. The booth does not hold real funds or process transfers. Refund and owner payout controls only update demo records.</DemoWarning>
           </>}
 
           {tab === 'Equipment' && <>
             <div className="admin-section-heading"><div><div className="eyebrow">Equipment management</div><h2>Inventory and custody</h2></div></div>
-            <div className="table-scroll"><table><thead><tr><th>Item / ID</th><th>Source</th><th>Owner</th><th>Status</th><th>Current reservation</th><th>Latest custody event</th><th>Latest inspection</th><th>Actions</th></tr></thead><tbody>{state.equipment.map((item) => { const reservation = state.reservations.find((entry) => entry.equipmentId === item.id && !['Rejected', 'Cancelled', 'Completed'].includes(entry.reservationStatus)); const inspection = state.inspections.find((entry) => entry.equipmentId === item.id); return <tr key={item.id}><td>{item.name}<small>{item.equipmentCode}</small></td><td>{item.source === 'organization' ? 'CTRL + RENT backup' : 'Student-owned'}</td><td>{userName(state, item.ownerId)}</td><td><StatusPill value={item.currentStatus}/></td><td>{reservation?.id || '—'}</td><td>{item.custodyHistory[0]?.description || 'No handover yet'}</td><td>{inspection ? `${inspection.type}: ${inspection.condition}` : 'No inspection yet'}</td><td>{['Available', 'Returned', 'Temporarily Unavailable'].includes(item.currentStatus) && <button onClick={() => markEquipmentUnavailable(item)}>{item.currentStatus === 'Temporarily Unavailable' ? 'Mark available' : 'Mark unavailable'}</button>}</td></tr>})}</tbody></table></div>
+            <div className="table-scroll"><table><thead><tr><th>Item / ID</th><th>Ownership type</th><th>Owner / account</th><th>Status</th><th>Current reservation</th><th>Latest custody event</th><th>Latest inspection</th><th>Actions</th></tr></thead><tbody>{state.equipment.map((item) => { const reservation = state.reservations.find((entry) => entry.equipmentId === item.id && !['Rejected', 'Cancelled', 'Completed'].includes(entry.reservationStatus)); const inspection = state.inspections.find((entry) => entry.equipmentId === item.id); return <tr key={item.id}><td>{item.name}<small>{item.equipmentCode}</small></td><td>{ownershipTypeLabel(item.ownershipType ?? item.source)}</td><td>{item.ownerName || userName(state, item.ownerId)}<small>{item.ownerId}</small></td><td><StatusPill value={item.currentStatus}/></td><td>{reservation?.id || '—'}</td><td>{item.custodyHistory[0]?.description || 'No handover yet'}</td><td>{inspection ? `${inspection.type}: ${inspection.condition}` : 'No inspection yet'}</td><td>{['Available', 'Returned', 'Temporarily Unavailable'].includes(item.currentStatus) && <button onClick={() => markEquipmentUnavailable(item)}>{item.currentStatus === 'Temporarily Unavailable' ? 'Mark available' : 'Mark unavailable'}</button>}</td></tr>})}</tbody></table></div>
             <div className="custody-records"><h3>Custody history</h3>{state.equipment.filter((item) => item.custodyHistory.length).map((item) => <details key={item.id}><summary>{item.equipmentCode} · {item.name} · {item.custodyHistory.length} record(s)</summary>{item.custodyHistory.map((entry, index) => <p key={`${entry.timestamp}-${index}`}>{new Date(entry.timestamp).toLocaleString()} — {entry.description}</p>)}</details>)}{!state.equipment.some((item) => item.custodyHistory.length) && <p>No custody events yet. Use QR Scanner to record a pickup or return.</p>}</div>
           </>}
 
