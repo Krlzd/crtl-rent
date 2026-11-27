@@ -1,0 +1,17 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap');
+
+:root {
+  --ivory:#F5F3EE; --ink:#171918; --lime:#C7F36B; --forest:#426B50;
+  --gray:#858982; --line:#E4E5DF; --white:#FFFFFF;
+  font-family:'DM Sans',system-ui,sans-serif; color:var(--ink); background:var(--ivory);
+  font-synthesis:none; text-rendering:optimizeLegibility;
+}
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+body { margin:0; min-width:320px; min-height:100vh; }
+button,input,select,textarea { font:inherit; }
+button { cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1,h2,h3,p { margin-top:0; }
+h1,h2,h3,.logo { font-family:'Space Grotesk','DM Sans',sans-serif; }
+img { max-width:100%; display:block; }
