@@ -7,7 +7,7 @@ import './App.css'
 const peso = (value) => `₱${Number(value).toLocaleString('en-PH')}`
 
 function Logo() {
-  return <Link className="logo" to="/" aria-label="CTRL + RENT home">CTRL<span>+</span>RENT</Link>
+  return <Link className="logo" to="/" aria-label="CTRL + RENT home"><img className="school-seal" src="/batangas-state-university-seal.png" alt="Batangas State University seal"/><span className="logo-wordmark">CTRL<span className="logo-mark">+</span>RENT</span></Link>
 }
 
 function Navbar() {
@@ -67,7 +67,7 @@ function ProductCard({ item, compact = false }) {
 
 function ScrollTop() {
   const location = window.location.hash
-  useEffect(() => window.scrollTo({ top: 0, behavior: 'smooth' }), [location])
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }) }, [location])
   return null
 }
 

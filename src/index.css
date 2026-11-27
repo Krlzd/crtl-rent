@@ -1,8 +1,8 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap');
 
 :root {
-  --ivory:#F5F3EE; --ink:#171918; --lime:#C7F36B; --forest:#426B50;
-  --gray:#858982; --line:#E4E5DF; --white:#FFFFFF;
+  --ivory:#FBF8F3; --ink:#27171A; --lime:#F2C14E; --forest:#A6192E;
+  --gray:#787174; --line:#E8DFD9; --white:#FFFFFF;
   font-family:'DM Sans',system-ui,sans-serif; color:var(--ink); background:var(--ivory);
   font-synthesis:none; text-rendering:optimizeLegibility;
 }
