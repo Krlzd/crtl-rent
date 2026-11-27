@@ -1,8 +1,31 @@
 import { equipment as seedEquipment } from './equipment.js'
+import { DEFAULT_COMMISSION_PERCENT } from './adminConfig.js'
 
 export const STORAGE_KEY = 'ctrl-rent-demo-v1'
 export const EMAIL_DOMAINS = ['student.example.edu.ph', 'example.edu.ph']
 export const SECURITY_DEPOSIT = 1000
+
+export function commissionBreakdown(rentalFee, commissionPercent = DEFAULT_COMMISSION_PERCENT) {
+  const platformCommission = Math.round(rentalFee * commissionPercent) / 100
+  return {
+    platformCommission,
+    ownerEarnings: rentalFee - platformCommission,
+  }
+}
+
+export function heldDepositTotal(reservations, transactions) {
+  const collectedReservationIds = new Set(
+    transactions
+      .filter((transaction) => ['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status))
+      .map((transaction) => transaction.reservationId)
+  )
+  return reservations
+    .filter((reservation) =>
+      collectedReservationIds.has(reservation.id) &&
+      ['Held', 'Refund Pending', 'Requires Review', 'Eligible for Refund'].includes(reservation.depositStatus)
+    )
+    .reduce((total, reservation) => total + Number(reservation.deposit || 0), 0)
+}
 
 const today = () => {
   const date = new Date()
@@ -143,10 +166,13 @@ export function createDemoState() {
     rentalDays: 2,
     rentalFee: equipmentItem.pricePerDay * 2,
     totalCost: equipmentItem.pricePerDay * 2 + SECURITY_DEPOSIT,
+    commissionPercent: DEFAULT_COMMISSION_PERCENT,
+    ...commissionBreakdown(equipmentItem.pricePerDay * 2),
     deposit: SECURITY_DEPOSIT,
+    rentalFeeStatus: 'Awaiting Collection',
     paymentMethod: 'Maya',
     paymentStatus: 'Awaiting Booth Verification',
-    depositStatus: 'Held',
+    depositStatus: 'Awaiting Collection',
     reservationStatus: 'Reservation Pending',
     privacyAcknowledged: false,
     agreementAcknowledged: true,
@@ -167,13 +193,20 @@ export function createDemoState() {
       amount: reservation.totalCost,
       rentalFee: reservation.rentalFee,
       deposit: reservation.deposit,
+      platformCommission: reservation.platformCommission,
+      ownerEarnings: reservation.ownerEarnings,
       method: reservation.paymentMethod,
       status: reservation.paymentStatus,
+      rentalFeeStatus: reservation.rentalFeeStatus,
+      depositStatus: reservation.depositStatus,
       timestamp: new Date().toISOString(),
       reference: 'MAYA-CR-241-001',
     }],
     inspections: [],
     incidents: [],
+    expenses: [],
+    settings: { commissionPercent: DEFAULT_COMMISSION_PERCENT },
+    adminSession: null,
     activity: [{
       id: 'ACT-001',
       action: 'Reservation submitted',

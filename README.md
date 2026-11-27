@@ -21,13 +21,15 @@ npm run preview
 - **Student registration:** `/register`. The approved domains are configured in `src/data/demoState.js` as `student.example.edu.ph` and `example.edu.ph`. Verification uses the displayed demo code `123456`.
 - **Marketplace:** Browse an item, choose non-overlapping dates, complete the laptop privacy checklist when applicable, select a simulated payment method, and submit the rental agreement.
 - **Student and lender dashboard:** `/dashboard`. Use the demo-account selector to switch between the sample renter and lenders, approve or reject requests, review notifications, and manage student-owned equipment.
-- **Booth operations:** `/admin`. Review reservations and transactions, record booth payment, propose backup equipment for renter approval, simulate pickup and return scans, document inspections, and create incident reports.
+- **Admin console:** `/admin/login`. Demo credentials are `admin` / `CTRLrent2026!`. Review the business overview, booth operations, reservations, inventory, payments, deposits, transactions, reports, incidents, and demo controls.
+- **Commission model:** New reservations use the configurable commission percentage (10% by default). For example, on a ₱600 rental, the platform commission is ₱60 and the lender share is ₱540. The refundable security deposit is excluded from revenue.
+- **Booth operations:** Admin sign-in is required. Review payments, propose backup equipment for renter approval, simulate pickup and return scans, document inspections, and create incident reports.
 - **QR codes:** Generated in-browser from fictional equipment IDs. The booth scanner uses manual ID entry as a fallback; no camera or remote scanning service is required.
 - **Reset:** Use **Reset demo data** on the booth operations page to restore the initial sample inventory, accounts, reservation, and transaction.
 
 ## Important demo limitations
 
-All data is stored in this browser's `localStorage`. Email-domain checks, verification codes, accounts, payments, refunds, owner payouts, QR scans, custody history, condition checks, and university referrals are simulations. The application does not verify active enrollment or email ownership, process or hold money, enforce laptop OS restrictions, or create tamper-proof records. Do not enter real passwords or sensitive information.
+All data is stored in this browser's `localStorage`; it does not synchronize between browsers or devices. The admin login and role checks are frontend-only, and the demonstration credentials and authorization logic can be inspected in the source. They are not production security. Email-domain checks, verification codes, accounts, payments, refunds, owner payouts, QR scans, custody history, condition checks, expenses, and university referrals are simulations. The application does not verify active enrollment or email ownership, process or hold money, enforce laptop OS restrictions, or create tamper-proof records. Do not enter real passwords or sensitive information.
 
 The sample email domains and verification code are for demonstration only. Real student verification, authentication, payment processing, custody documentation, and dispute procedures require appropriate production services and university policies.
 

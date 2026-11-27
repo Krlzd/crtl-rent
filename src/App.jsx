@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { HashRouter, Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { HashRouter, Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Camera, Check, CircleUserRound, Grid2X2, Laptop, Menu, Mic2, Search, SlidersHorizontal, Star, Sun, X } from 'lucide-react'
 import { DemoProvider, useDemo } from './context/DemoContext'
+import { AdminDataPage, AdminLayout, AdminLoginPage, AdminOverview, RequireAdmin } from './features/AdminPages'
 import { BoothOperations } from './features/BoothOperations'
 import { BookingPage, ListingPage, RegistrationPage, StudentDashboard } from './features/StudentPages'
 import './App.css'
@@ -26,7 +27,7 @@ function Navbar() {
         <NavLink to="/list-equipment">List Your Gear</NavLink>
         <NavLink to="/dashboard">My Account</NavLink>
         <NavLink to="/register">Register</NavLink>
-        <NavLink to="/admin">Booth Operations</NavLink>
+        <NavLink to="/admin/login">Booth Operations</NavLink>
       </nav>
       <div className="nav-actions">
         <Link className="login-link" to="/dashboard"><CircleUserRound size={18}/> Account</Link>
@@ -344,14 +345,16 @@ function NotFound() {
 
 function AppContent() {
   const { state, storageError } = useDemo()
+  const location = useLocation()
+  const isAdminRoute = location.pathname.startsWith('/admin')
   const equipment = state.equipment
   useEffect(() => { document.title = 'CTRL + RENT · Campus Equipment Exchange' }, [])
   return (
     <>
-      <div className="demo-mode-banner">DEMO MODE · Local simulation only — no real authentication, payments, or custody records</div>
+      {!isAdminRoute && <div className="demo-mode-banner">DEMO MODE · Local simulation only — no real authentication, payments, or custody records</div>}
       {storageError && <p className="storage-warning" role="alert">{storageError}</p>}
       <ScrollTop/>
-      <Navbar/>
+      {!isAdminRoute && <Navbar/>}
       <Routes>
         <Route path="/" element={<Home equipment={equipment}/>}/>
         <Route path="/browse" element={<Browse equipment={equipment}/>}/>
@@ -361,10 +364,18 @@ function AppContent() {
         <Route path="/list-equipment" element={<ListingPage/>}/>
         <Route path="/dashboard" element={<StudentDashboard/>}/>
         <Route path="/register" element={<RegistrationPage/>}/>
-        <Route path="/admin" element={<BoothOperations/>}/>
+        <Route path="/admin/login" element={<AdminLoginPage/>}/>
+        <Route element={<RequireAdmin/>}>
+          <Route path="/admin" element={<AdminLayout/>}>
+            <Route index element={<AdminOverview/>}/>
+            <Route path="booth" element={<BoothOperations key="booth"/>}/>
+            <Route path="scanner" element={<BoothOperations key="scanner" initialTab="QR Scanner"/>}/>
+            <Route path=":page" element={<AdminDataPage/>}/>
+          </Route>
+        </Route>
         <Route path="*" element={<NotFound/>}/>
       </Routes>
-      <Footer/>
+      {!isAdminRoute && <Footer/>}
     </>
   )
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { hasDateConflict, isAvailableForDates } from './demoState.js'
+import { commissionBreakdown, hasDateConflict, heldDepositTotal, isAvailableForDates } from './demoState.js'
 
 const equipment = {
   id: 'camera-1',
@@ -56,4 +56,33 @@ test('respects equipment availability windows and owner blackout dates', () => {
   assert.equal(isAvailableForDates(state, equipment, '2026-11-15', '2026-11-16'), true)
   assert.equal(isAvailableForDates(state, equipment, '2026-11-20', '2026-11-20'), false)
   assert.equal(isAvailableForDates(state, equipment, '2027-01-01', '2027-01-02'), false)
+})
+
+test('splits commission from owner earnings without including the security deposit', () => {
+  assert.deepEqual(commissionBreakdown(450, 10), {
+    platformCommission: 45,
+    ownerEarnings: 405,
+  })
+})
+
+test('only counts a deposit as held when its payment was collected', () => {
+  const reservations = [
+    { id: 'pending', deposit: 1000, depositStatus: 'Held' },
+    { id: 'collected', deposit: 1000, depositStatus: 'Held' },
+    { id: 'refunded', deposit: 1000, depositStatus: 'Refunded' },
+  ]
+  const transactions = [
+    { reservationId: 'pending', status: 'Awaiting Booth Verification' },
+    { reservationId: 'collected', status: 'Held by CTRL + RENT' },
+    { reservationId: 'refunded', status: 'Refunded' },
+  ]
+
+  assert.equal(heldDepositTotal(reservations, transactions), 1000)
+})
+
+test('counts a collected deposit while refund processing is pending', () => {
+  assert.equal(heldDepositTotal(
+    [{ id: 'booking-1', deposit: 1000, depositStatus: 'Refund Pending' }],
+    [{ reservationId: 'booking-1', status: 'Refund Pending' }]
+  ), 1000)
 })

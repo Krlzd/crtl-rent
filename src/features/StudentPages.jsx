@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, ChevronDown, Laptop, ShieldCheck } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { EMAIL_DOMAINS, SECURITY_DEPOSIT, isAvailableForDates } from '../data/demoState'
+import { commissionBreakdown, EMAIL_DOMAINS, SECURITY_DEPOSIT, isAvailableForDates } from '../data/demoState'
 import { useDemo } from '../context/DemoContext'
 import {
   activityEntry,
@@ -226,6 +226,8 @@ export function BookingPage() {
     }
 
     const ownerId = item.ownerId
+    const commissionPercent = state.settings?.commissionPercent ?? 10
+    const payoutBreakdown = commissionBreakdown(rentalFee, commissionPercent)
     const reservation = {
       id: makeReference('CTR'),
       equipmentId: item.id,
@@ -239,10 +241,12 @@ export function BookingPage() {
       rentalFee,
       totalCost: rentalFee + deposit,
       deposit,
+      commissionPercent,
+      ...payoutBreakdown,
       paymentMethod,
       paymentStatus: paymentMethod === 'Cash' ? 'Unpaid' : 'Awaiting Booth Verification',
-      rentalFeeStatus: 'Held',
-      depositStatus: 'Held',
+      rentalFeeStatus: 'Awaiting Collection',
+      depositStatus: 'Awaiting Collection',
       reservationStatus: 'Reservation Pending',
       privacyAcknowledged: isLaptop && allPrivacyChecked,
       agreementAcknowledged,
@@ -257,12 +261,13 @@ export function BookingPage() {
       amount: reservation.totalCost,
       rentalFee,
       deposit,
+      ...payoutBreakdown,
       method: paymentMethod,
       status: reservation.paymentStatus,
       timestamp: new Date().toISOString(),
       reference: paymentMethod === 'Cash' ? `CASH-${reservation.id}` : paymentReference,
-      rentalFeeStatus: 'Held',
-      depositStatus: 'Held',
+      rentalFeeStatus: reservation.rentalFeeStatus,
+      depositStatus: reservation.depositStatus,
     }
     const updatedState = {
       ...state,
@@ -454,6 +459,12 @@ function ReservationCard({ reservation, user, state, setState }) {
   const [backupNotice, setBackupNotice] = useState('')
 
   const changeReservation = (status) => {
+    const ownerAction = isOwner && (
+      (['Approved', 'Rejected'].includes(status) && reservation.reservationStatus === 'Reservation Pending') ||
+      (status === 'Lender Unavailable' && ['Approved', 'Reserved'].includes(reservation.reservationStatus))
+    )
+    const renterDecline = isRenter && status === 'Cancelled' && reservation.reservationStatus === 'Backup Proposed'
+    if (!ownerAction && !renterDecline) return
     setState((previous) => {
       const activeOtherReservation = previous.reservations.some((entry) =>
         entry.id !== reservation.id &&
@@ -478,6 +489,7 @@ function ReservationCard({ reservation, user, state, setState }) {
   }
 
   const respondToBackup = (accept) => {
+    if (!isRenter || reservation.reservationStatus !== 'Backup Proposed') return
     const replacement = state.equipment.find((entry) => entry.id === reservation.backupEquipmentId)
     if (!replacement) return
     if (accept) {
@@ -488,6 +500,8 @@ function ReservationCard({ reservation, user, state, setState }) {
       const rentalDaysCount = rentalDays(reservation.startDate, reservation.returnDate)
       const rentalFee = replacement.pricePerDay * rentalDaysCount
       const priceChanged = rentalFee !== reservation.rentalFee
+      const commissionPercent = reservation.commissionPercent ?? state.settings?.commissionPercent ?? 10
+      const payoutBreakdown = commissionBreakdown(rentalFee, commissionPercent)
       const paymentStatus = priceChanged
         ? reservation.paymentMethod === 'Cash' ? 'Unpaid' : 'Awaiting Booth Verification'
         : reservation.paymentStatus
@@ -502,7 +516,11 @@ function ReservationCard({ reservation, user, state, setState }) {
           rentalDays: rentalDaysCount,
           rentalFee,
           totalCost: rentalFee + reservation.deposit,
+          commissionPercent,
+          ...payoutBreakdown,
           paymentStatus,
+          rentalFeeStatus: priceChanged ? 'Awaiting Collection' : entry.rentalFeeStatus,
+          depositStatus: priceChanged ? 'Awaiting Collection' : entry.depositStatus,
           reservationStatus: 'Approved',
           backupEquipmentId: null,
           backupAccepted: true,
@@ -511,7 +529,10 @@ function ReservationCard({ reservation, user, state, setState }) {
           ...entry,
           amount: rentalFee + reservation.deposit,
           rentalFee,
+          ...payoutBreakdown,
           status: paymentStatus,
+          rentalFeeStatus: priceChanged ? 'Awaiting Collection' : entry.rentalFeeStatus,
+          depositStatus: priceChanged ? 'Awaiting Collection' : entry.depositStatus,
           verifiedAt: priceChanged ? null : entry.verifiedAt,
         } : entry),
         equipment: previous.equipment.map((entry) => entry.id === replacement.id ? { ...entry, currentStatus: 'Reserved' } : entry),
@@ -606,7 +627,7 @@ export function StudentDashboard() {
         </>}
         {tab === 'Transactions' && <>
           <div className="dashboard-title"><div><div className="eyebrow">Simulated money movement</div><h1>Transactions</h1></div></div>
-          <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Reservation</th><th>Method</th><th>Amount</th><th>Payment status</th><th>Deposit</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.id}<small>{transaction.reference}</small></td><td>{transaction.reservationId}</td><td>{transaction.method}</td><td>{formatMoney(transaction.amount)}</td><td><StatusPill value={transaction.status}/></td><td>{transaction.depositStatus || 'Held'}</td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Reservation</th><th>Method</th><th>Amount</th><th>Payment status</th><th>Deposit</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.id}<small>{transaction.reference}</small></td><td>{transaction.reservationId}</td><td>{transaction.method}</td><td>{formatMoney(transaction.amount)}</td><td><StatusPill value={transaction.status}/></td><td>{transaction.depositStatus || (['Held by CTRL + RENT', 'Refund Pending', 'Refunded'].includes(transaction.status) ? 'Held' : 'Awaiting Collection')}</td></tr>)}</tbody></table></div>
           {!transactions.length && <div className="empty-state"><h3>No transactions recorded</h3><p>Simulated payment records will appear here after you submit a reservation.</p></div>}
           <DemoWarning>GCash, Maya, cash collection, held funds and refunds are simulations only. No real money is transferred or held.</DemoWarning>
         </>}
