@@ -1,7 +1,6 @@
-
 # CTRL + RENT
 
-A static React/Vite prototype for a campus equipment rental marketplace. It includes a catalog, item detail pages, simulated booking flow, listing form, and student dashboard.
+A frontend-only campus equipment rental prototype for student registration, peer-owned listings, booking and payment demonstrations, and campus-booth operations.
 
 ## Run locally
 
@@ -17,13 +16,21 @@ npm run build
 npm run preview
 ```
 
+## Demo walkthrough
+
+- **Student registration:** `/register`. The approved domains are configured in `src/data/demoState.js` as `student.example.edu.ph` and `example.edu.ph`. Verification uses the displayed demo code `123456`.
+- **Marketplace:** Browse an item, choose non-overlapping dates, complete the laptop privacy checklist when applicable, select a simulated payment method, and submit the rental agreement.
+- **Student and lender dashboard:** `/dashboard`. Use the demo-account selector to switch between the sample renter and lenders, approve or reject requests, review notifications, and manage student-owned equipment.
+- **Booth operations:** `/admin`. Review reservations and transactions, record booth payment, propose backup equipment for renter approval, simulate pickup and return scans, document inspections, and create incident reports.
+- **QR codes:** Generated in-browser from fictional equipment IDs. The booth scanner uses manual ID entry as a fallback; no camera or remote scanning service is required.
+- **Reset:** Use **Reset demo data** on the booth operations page to restore the initial sample inventory, accounts, reservation, and transaction.
+
+## Important demo limitations
+
+All data is stored in this browser's `localStorage`. Email-domain checks, verification codes, accounts, payments, refunds, owner payouts, QR scans, custody history, condition checks, and university referrals are simulations. The application does not verify active enrollment or email ownership, process or hold money, enforce laptop OS restrictions, or create tamper-proof records. Do not enter real passwords or sensitive information.
+
+The sample email domains and verification code are for demonstration only. Real student verification, authentication, payment processing, custody documentation, and dispute procedures require appropriate production services and university policies.
+
 ## GitHub Pages
 
-The project uses `HashRouter`, so routes remain compatible with GitHub Pages subdirectory hosting.
-
-1. Set the `base` value in `vite.config.js` to the repository path when needed, for example `base: '/ctrl-rent/'`.
-2. Push the project to GitHub.
-3. In **Settings → Pages**, choose **GitHub Actions** as the deployment source.
-4. Run the included workflow or push to `main`.
-
-The site is frontend-only. Listing and reservation records use `localStorage` and reset when browser storage is cleared.
+The project uses `HashRouter` and a relative Vite base path for repository-subpath hosting. The GitHub Actions workflow deploys on pushes to `main` or can be run manually with `workflow_dispatch`. In **Settings → Pages**, select **GitHub Actions** as the deployment source.

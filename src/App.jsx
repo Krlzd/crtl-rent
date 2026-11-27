@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { HashRouter, Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Camera, Check, ChevronDown, CircleUserRound, Grid2X2, Heart, Laptop, Menu, Mic2, Search, SlidersHorizontal, Star, Sun, X } from 'lucide-react'
-import { equipment as seedEquipment } from './data/equipment'
+import { ArrowLeft, ArrowRight, Camera, Check, CircleUserRound, Grid2X2, Laptop, Menu, Mic2, Search, SlidersHorizontal, Star, Sun, X } from 'lucide-react'
+import { DemoProvider, useDemo } from './context/DemoContext'
+import { BoothOperations } from './features/BoothOperations'
+import { BookingPage, ListingPage, RegistrationPage, StudentDashboard } from './features/StudentPages'
 import './App.css'
+import './features/Features.css'
 
 const peso = (value) => `₱${Number(value).toLocaleString('en-PH')}`
 
@@ -22,9 +25,11 @@ function Navbar() {
         <NavLink to="/how-it-works">How It Works</NavLink>
         <NavLink to="/list-equipment">List Your Gear</NavLink>
         <NavLink to="/dashboard">My Account</NavLink>
+        <NavLink to="/register">Register</NavLink>
+        <NavLink to="/admin">Booth Operations</NavLink>
       </nav>
       <div className="nav-actions">
-        <Link className="login-link" to="/dashboard"><CircleUserRound size={18}/> Login</Link>
+        <Link className="login-link" to="/dashboard"><CircleUserRound size={18}/> Account</Link>
         <Link className="button lime" to="/browse">Browse gear <ArrowRight size={16}/></Link>
       </div>
       <button className="menu-button" onClick={() => setOpen(!open)} aria-label="Toggle menu">{open ? <X/> : <Menu/>}</button>
@@ -38,14 +43,15 @@ function Footer() {
       <div className="footer-brand"><Logo/><p>A campus gear rental proposal. Good equipment. Better projects.</p></div>
       <div><b>Explore</b><Link to="/browse">Browse gear</Link><Link to="/how-it-works">How it works</Link><Link to="/list-equipment">List equipment</Link></div>
       <div><b>Categories</b><Link to="/browse">Cameras</Link><Link to="/browse">Laptops</Link><Link to="/browse">Audio</Link></div>
-      <div><b>Campus booth</b><span>Student Center, Ground Floor</span><span>Mon–Sat · 9AM–6PM</span></div>
+      <div><b>Campus booth</b><Link to="/admin">Booth operations</Link><Link to="/register">Student registration</Link><span>Student Center, Ground Floor</span><span>Mon–Sat · 9AM–6PM</span></div>
       <div className="footer-bottom">© 2026 CTRL + RENT · Academic business proposal · Demo data only</div>
     </footer>
   )
 }
 
-function Status({ available = true }) {
-  return <span className={available ? 'status available' : 'status unavailable'}><i/> {available ? 'Available' : 'Booked'}</span>
+function Status({ value = 'Available' }) {
+  const statusClass = value.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  return <span className={`status state-${statusClass}`}><i/> {value}</span>
 }
 
 function ProductCard({ item, compact = false }) {
@@ -53,7 +59,8 @@ function ProductCard({ item, compact = false }) {
     <article className={compact ? 'product-card compact' : 'product-card'}>
       <Link className="product-image" to={`/product/${item.id}`}>
         <img src={item.image} alt={item.name} onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?auto=format&fit=crop&w=900&q=80' }}/>
-        <Status available={item.availability}/>
+        <Status value={item.currentStatus || (item.availability ? 'Available' : 'Temporarily Unavailable')}/>
+        <span className="source-label image-source-label">{item.source === 'organization' ? 'CTRL + RENT backup' : 'Student-owned'}</span>
       </Link>
       <div className="product-info">
         <div className="product-meta"><span>{item.category}</span><span>{item.equipmentCode}</span></div>
@@ -133,7 +140,7 @@ function Home({ equipment }) {
   )
 }
 
-function Browse({ equipment, setEquipment }) {
+function Browse({ equipment }) {
   const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
   const [query, setQuery] = useState(params.get('q') || '')
   const [category, setCategory] = useState(params.get('category') || 'All')
@@ -141,13 +148,12 @@ function Browse({ equipment, setEquipment }) {
   const [availability, setAvailability] = useState('All')
   const [sort, setSort] = useState('Popularity')
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const custom = JSON.parse(localStorage.getItem('ctrl-rent-custom') || '[]')
-  const all = [...equipment, ...custom]
+  const all = equipment
   const filtered = useMemo(() => {
     let result = all.filter(item =>
       (!query || `${item.name} ${item.category} ${item.brand}`.toLowerCase().includes(query.toLowerCase())) &&
       (category === 'All' || item.category === category) &&
-      (availability === 'All' || (availability === 'Available' ? item.availability : !item.availability)) &&
+      (availability === 'All' || (availability === 'Available' ? item.currentStatus !== 'Temporarily Unavailable' : item.currentStatus === 'Temporarily Unavailable')) &&
       (price === 'Any' || (price === 'Under ₱200' ? item.pricePerDay < 200 : price === '₱200–₱400' ? item.pricePerDay >= 200 && item.pricePerDay <= 400 : item.pricePerDay > 400))
     )
     if (sort === 'Price: low to high') result = [...result].sort((a,b) => a.pricePerDay - b.pricePerDay)
@@ -158,7 +164,7 @@ function Browse({ equipment, setEquipment }) {
   const clear = () => { setQuery(''); setCategory('All'); setPrice('Any'); setAvailability('All'); setSort('Popularity') }
   return (
     <main className="browse-page">
-      <section className="browse-header"><div className="eyebrow">Equipment catalog · 14 sample items</div><h1>Find your next piece of gear.</h1><p>Everything you need for your next project, available within your campus community.</p></section>
+      <section className="browse-header"><div className="eyebrow">Equipment catalog · {equipment.length} demo items</div><h1>Find your next piece of gear.</h1><p>Everything you need for your next project, available within your campus community.</p></section>
       <div className="browse-layout">
         <aside className={filtersOpen ? 'filters open' : 'filters'}>
           <div className="filter-title"><b>Filters</b><button onClick={clear}>Clear all</button></div>
@@ -179,16 +185,15 @@ function Browse({ equipment, setEquipment }) {
 function ProductDetails({ equipment }) {
   const { id } = useParams()
   const navigate = useNavigate()
-  const custom = JSON.parse(localStorage.getItem('ctrl-rent-custom') || '[]')
-  const item = [...equipment, ...custom].find(i => i.id === id)
+  const item = equipment.find(i => i.id === id)
   const [days, setDays] = useState(1)
   if (!item) return <NotFound/>
   return (
     <main className="detail-page">
       <div className="breadcrumbs"><button onClick={() => navigate(-1)}><ArrowLeft size={16}/> Back</button><span>/</span><Link to="/browse">Equipment</Link><span>/</span><b>{item.equipmentCode}</b></div>
       <div className="detail-layout">
-        <div className="detail-image"><img src={item.image} alt={item.name} onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?auto=format&fit=crop&w=900&q=80' }}/><Status available={item.availability}/></div>
-        <div className="detail-info"><div className="product-meta"><span>{item.category}</span><span>{item.equipmentCode}</span></div><h1>{item.name}</h1><div className="detail-price"><strong>{peso(item.pricePerDay)}</strong><span>/ day</span></div><p className="detail-description">{item.description}</p>
+        <div className="detail-image"><img src={item.image} alt={item.name} onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?auto=format&fit=crop&w=900&q=80' }}/><Status value={item.currentStatus || 'Available'}/></div>
+        <div className="detail-info"><div className="product-meta"><span>{item.category}</span><span>{item.equipmentCode}</span></div><span className="source-label">{item.source === 'organization' ? 'CTRL + RENT Backup Equipment' : 'Student-Owned Equipment'}</span><h1>{item.name}</h1><div className="detail-price"><strong>{peso(item.pricePerDay)}</strong><span>/ day</span></div><p className="detail-description">{item.description}</p>
           <div className="specs"><h3>Specs & condition</h3>{Object.entries(item.specifications).map(([k,v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}</div>
           <div className="owner-card"><div className="avatar">{item.owner.name.split(' ').map(n => n[0]).join('')}</div><div><span>Equipment owner · sample data</span><b>{item.owner.name}</b><small><Star size={12} fill="currentColor"/> {item.rating} reliability rating</small></div></div>
           <div className="duration-row"><div><span>Rental duration</span><div className="stepper"><button onClick={() => setDays(Math.max(1, days-1))}>−</button><b>{days} day{days > 1 ? 's' : ''}</b><button onClick={() => setDays(days+1)}>+</button></div></div><div className="estimated"><span>Estimated total</span><strong>{peso(item.pricePerDay * days)}</strong></div></div>
@@ -337,24 +342,39 @@ function NotFound() {
   return <main className="not-found"><span>404</span><h1>This gear left the booth.</h1><p>The page you're looking for doesn't exist in this demo.</p><Link className="button lime" to="/browse">Back to equipment</Link></main>
 }
 
-function App() {
-  const [equipment,setEquipment] = useState(seedEquipment)
-  useEffect(() => { document.title = 'CTRL + RENT · Campus Equipment Exchange' },[])
+function AppContent() {
+  const { state, storageError } = useDemo()
+  const equipment = state.equipment
+  useEffect(() => { document.title = 'CTRL + RENT · Campus Equipment Exchange' }, [])
   return (
-    <HashRouter>
+    <>
+      <div className="demo-mode-banner">DEMO MODE · Local simulation only — no real authentication, payments, or custody records</div>
+      {storageError && <p className="storage-warning" role="alert">{storageError}</p>}
       <ScrollTop/>
       <Navbar/>
       <Routes>
         <Route path="/" element={<Home equipment={equipment}/>}/>
-        <Route path="/browse" element={<Browse equipment={equipment} setEquipment={setEquipment}/>}/>
+        <Route path="/browse" element={<Browse equipment={equipment}/>}/>
         <Route path="/product/:id" element={<ProductDetails equipment={equipment}/>}/>
-        <Route path="/booking/:id" element={<Booking equipment={equipment}/>}/>
+        <Route path="/booking/:id" element={<BookingPage/>}/>
         <Route path="/how-it-works" element={<HowItWorks/>}/>
-        <Route path="/list-equipment" element={<ListEquipment equipment={equipment} setEquipment={setEquipment}/>}/>
-        <Route path="/dashboard" element={<Dashboard equipment={equipment}/>}/>
+        <Route path="/list-equipment" element={<ListingPage/>}/>
+        <Route path="/dashboard" element={<StudentDashboard/>}/>
+        <Route path="/register" element={<RegistrationPage/>}/>
+        <Route path="/admin" element={<BoothOperations/>}/>
         <Route path="*" element={<NotFound/>}/>
       </Routes>
       <Footer/>
+    </>
+  )
+}
+
+function App() {
+  return (
+    <HashRouter>
+      <DemoProvider>
+        <AppContent/>
+      </DemoProvider>
     </HashRouter>
   )
 }
